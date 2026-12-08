@@ -79,6 +79,7 @@ from .models import (
 )
 from .permissions import IsAuthorOrReadOnly, IsCommentAuthorOrReadOnly
 from .video_comments import validate_video_upload
+from .video_playback import playable_video_comments
 from .tmdb import TMDbServiceError
 from .tmdb_credits import build_local_credits_payload, build_minimal_person_payload, get_movie_credits_payload, get_person_payload
 from .trailers import get_movie_trailer_payload
@@ -1139,6 +1140,9 @@ def get_current_reaction_notifications_queryset(user):
     base_queryset = UserNotification.objects.filter(recipient=user).exclude(
         comment__visibility=Comment.VISIBILITY_PUBLIC,
         comment__is_hidden=True,
+    ).exclude(
+        Q(type=UserNotification.TYPE_VIDEO_COMMENT_REACTION)
+        & ~Q(video_comment_id__in=playable_video_comments(user).order_by().values("pk"))
     )
     reaction_types = {
         UserNotification.TYPE_PUBLIC_COMMENT_REACTION,
@@ -2248,10 +2252,9 @@ class FollowingVideoReactionsView(generics.ListAPIView):
             follower=self.request.user,
         ).values("following_id")
         return (
-            VideoComment.objects.visible()
+            playable_video_comments(self.request.user)
             .filter(user_id__in=followed_user_ids)
             .exclude(user_id=self.request.user.id)
-            .exclude(user_id__in=restricted_user_ids(self.request.user))
             .select_related("user", "user__profile", "movie")
             .with_reaction_stats(self.request.user)
             .order_by("-created_at", "-id")
@@ -2544,16 +2547,23 @@ class MovieVideoCommentsListCreateView(generics.ListCreateAPIView):
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
-        queryset = (
-            VideoComment.objects.visible().filter(movie_id=self.kwargs["pk"])
+        return (
+            playable_video_comments(self.request.user).filter(movie_id=self.kwargs["pk"])
             .select_related("user", "user__profile", "movie")
             .with_reaction_stats(self.request.user)
             .annotate(followers_count=Count("user__followers", distinct=True))
             .order_by("-followers_count", "-created_at", "-id")
         )
-        return filter_out_authors_who_blocked_viewer(queryset, self.request.user, author_field="user")
 
     def create(self, request, *args, **kwargs):
+        if not settings.REACTION_VIDEO_UPLOADS_ENABLED:
+            return Response(
+                {
+                    "detail": "La publicación de reacciones en video está temporalmente deshabilitada.",
+                    "code": "reaction_video_uploads_disabled",
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         movie = get_object_or_404(Movie, pk=self.kwargs["pk"])
         upload_serializer = self.get_serializer(data=request.data)
         upload_serializer.is_valid(raise_exception=True)
@@ -2572,8 +2582,9 @@ class VideoCommentDetailView(generics.RetrieveDestroyAPIView):
     http_method_names = ["get", "delete", "head", "options"]
 
     def get_queryset(self):
-        queryset = VideoComment.objects.visible().select_related("user", "user__profile", "movie").with_reaction_stats(self.request.user)
-        return filter_out_authors_who_blocked_viewer(queryset, self.request.user, author_field="user")
+        return playable_video_comments(self.request.user).select_related(
+            "user", "user__profile", "movie"
+        ).with_reaction_stats(self.request.user)
 
     def perform_destroy(self, instance):
         if instance.user_id != self.request.user.id:
@@ -2585,11 +2596,7 @@ class VideoCommentReactionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_video_comment(self, pk):
-        queryset = filter_out_authors_who_blocked_viewer(
-            VideoComment.objects.visible(),
-            self.request.user,
-            author_field="user",
-        )
+        queryset = playable_video_comments(self.request.user)
         return get_object_or_404(queryset, pk=pk)
 
     def response_data(self, video_comment):

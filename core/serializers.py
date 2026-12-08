@@ -33,6 +33,8 @@ from .models import (
 )
 from .visibility import are_users_restricted
 
+from .video_playback import PLAYBACK_PATH, video_playback_url
+
 # Importas tus modelos solo si los necesitas aquí.
 # OJO: para esta versión no necesitas Avg ni consultas en serializer,
 # porque los stats vienen por annotate() desde la vista.
@@ -736,7 +738,10 @@ class SocialActivitySerializer(serializers.Serializer):
         return (obj.get("payload") or {}).get("video_comment_id")
 
     def get_video_url(self, obj):
-        return self._build_absolute_media_url((obj.get("payload") or {}).get("video_url"))
+        url = self._payload_value(obj, "video_url")
+        if url and url.startswith(PLAYBACK_PATH):
+            return url
+        return self._build_absolute_media_url(url)
 
     def get_timestamp(self, obj):
         return obj.get("timestamp") or obj.get("created_at")
@@ -1078,11 +1083,7 @@ class VideoCommentSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_video_url(self, obj):
-        if not obj.video:
-            return None
-        request = self.context.get("request")
-        url = obj.video.url
-        return request.build_absolute_uri(url) if request else url
+        return video_playback_url(obj, self.context.get("request"))
 
     def get_can_delete(self, obj):
         request = self.context.get("request")

@@ -21,6 +21,8 @@ from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.postgres.search import SearchVectorField
 from django.utils import timezone
 
+from .video_storage import PRIVATE_VIDEO_PREFIX, video_comment_storage
+
 
 EMAIL_CONFIRMATION_TTL = timedelta(hours=24)
 ACCOUNT_DELETION_TTL = timedelta(hours=24)
@@ -69,7 +71,8 @@ def video_comment_upload_to(instance, filename):
         extension = ".mp4"
     movie_id = instance.movie_id or "unassigned_movie"
     user_id = instance.user_id or "unassigned_user"
-    return f"video_comments/{movie_id}/{user_id}/{uuid.uuid4().hex}{extension}"
+    prefix = PRIVATE_VIDEO_PREFIX if settings.PROTECTED_REACTION_VIDEOS else "video_comments/"
+    return f"{prefix}{movie_id}/{user_id}/{uuid.uuid4().hex}{extension}"
 
 class PostQuerySet(models.QuerySet):
 
@@ -1473,7 +1476,7 @@ class VideoCommentQuerySet(models.QuerySet):
 class VideoComment(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="video_comments")
     movie = models.ForeignKey("Movie", on_delete=models.CASCADE, related_name="video_comments")
-    video = models.FileField(upload_to=video_comment_upload_to)
+    video = models.FileField(upload_to=video_comment_upload_to, storage=video_comment_storage)
     duration_seconds = models.FloatField()
     mime_type = models.CharField(max_length=100)
     file_size = models.PositiveBigIntegerField()
