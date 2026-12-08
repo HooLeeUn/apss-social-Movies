@@ -2,9 +2,11 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.admin.options import IncorrectLookupParameters
 from django import forms
+from django.conf import settings
 from django.utils.html import format_html
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
+from .video_storage import PRIVATE_VIDEO_PREFIX
 from .models import (
     AppBranding,
     ContactMessage,
@@ -506,6 +508,25 @@ class VideoCommentAdmin(admin.ModelAdmin):
         "mime_type",
     )
     list_select_related = ("user", "movie")
+
+    @admin.display(description="Video object")
+    def video_object_name(self, obj):
+        return obj.video.name
+
+    def has_add_permission(self, request):
+        return settings.REACTION_VIDEO_UPLOADS_ENABLED and super().has_add_permission(request)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and "video" in (self.get_exclude(request, obj) or ()):
+            return (*self.readonly_fields, "video_object_name")
+        return self.readonly_fields
+
+    def get_exclude(self, request, obj=None):
+        excluded = super().get_exclude(request, obj)
+        is_protected = obj and (obj.video.name or "").startswith(PRIVATE_VIDEO_PREFIX)
+        if not settings.REACTION_VIDEO_UPLOADS_ENABLED or is_protected:
+            return (*(excluded or ()), "video")
+        return excluded
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("user", "movie")

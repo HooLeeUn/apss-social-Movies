@@ -123,6 +123,25 @@ def can_view_user_profile(target_user, viewer):
     ).exists()
 
 
+def filter_profile_content_for_viewer(queryset, viewer, author_field="user"):
+    public = Q(**{f"{author_field}__profile__visibility": Profile.Visibility.PUBLIC})
+    public |= Q(**{f"{author_field}__profile__isnull": True})
+    public |= Q(**{
+        f"{author_field}__profile__visibility": "",
+        f"{author_field}__profile__is_public": True,
+    })
+    if not viewer or not viewer.is_authenticated:
+        return queryset.filter(public)
+
+    author_id = OuterRef(f"{author_field}_id")
+    friendship = Friendship.objects.filter(status=Friendship.STATUS_ACCEPTED).filter(
+        Q(user1_id=viewer.id, user2_id=author_id) | Q(user2_id=viewer.id, user1_id=author_id)
+    )
+    return filter_out_authors_who_blocked_viewer(queryset, viewer, author_field).filter(
+        public | Q(**{f"{author_field}_id": viewer.id}) | Q(Exists(friendship))
+    )
+
+
 def filter_out_authors_who_blocked_viewer(queryset, viewer, author_field="author"):
     if not viewer or not getattr(viewer, "is_authenticated", False):
         return queryset

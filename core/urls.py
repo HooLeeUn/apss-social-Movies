@@ -23,7 +23,11 @@ from .views import (
     DeleteAccountView, ChangePasswordView, AccountDeletionRequestView, AccountDeletionConfirmView,
 )
 
+from .video_playback_views import PlaybackContentView, PlaybackGrantView
+
 urlpatterns = [
+    path("reaction-playback/session/", PlaybackGrantView.as_view(), name="reaction-playback-grant"),
+    path("reaction-playback/<int:pk>/", PlaybackContentView.as_view(), name="reaction-playback-content"),
     path("auth/password-reset/request/", PasswordResetRequestView.as_view(), name="password-reset-request"),
     path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="password-reset-confirm"),
     path("reports/", ContentReportCreateView.as_view(), name="content-report-create"),

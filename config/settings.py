@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 import dj_database_url
@@ -310,6 +311,40 @@ if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
+
+PROTECTED_REACTION_VIDEOS = env_bool("PROTECTED_REACTION_VIDEOS")
+REACTION_VIDEO_UPLOADS_ENABLED = env_bool("REACTION_VIDEO_UPLOADS_ENABLED", default=True)
+private_video_storage = {
+    "bucket_name": os.environ.get("R2_VIDEO_BUCKET_NAME", "").strip(),
+    "access_key": os.environ.get("R2_VIDEO_ACCESS_KEY_ID", "").strip(),
+    "secret_key": os.environ.get("R2_VIDEO_SECRET_ACCESS_KEY", "").strip(),
+    "endpoint_url": os.environ.get("R2_VIDEO_ENDPOINT_URL", "").strip(),
+}
+private_video_endpoint = urlparse(private_video_storage["endpoint_url"])
+private_video_storage_ready = (
+    all(private_video_storage.values())
+    and private_video_storage["bucket_name"] != R2_SETTINGS["bucket_name"]
+    and private_video_endpoint.scheme == "https"
+    and private_video_endpoint.hostname
+)
+if PROTECTED_REACTION_VIDEOS:
+    if not private_video_storage_ready:
+        raise ImproperlyConfigured("Protected reaction videos require a separate private R2 bucket and HTTPS endpoint.")
+    if not os.environ.get("SECRET_KEY", "").strip():
+        raise ImproperlyConfigured("Protected reaction videos require a configured SECRET_KEY.")
+
+if private_video_storage_ready:
+    STORAGES["reaction_videos"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **private_video_storage,
+            "region_name": "auto",
+            "addressing_style": "path",
+            "default_acl": None,
+            "file_overwrite": False,
+            "object_parameters": {"CacheControl": "private, no-store"},
+        },
+    }
 
 VIDEO_COMMENT_FFPROBE_PATH = os.environ.get("VIDEO_COMMENT_FFPROBE_PATH", "ffprobe")
 VIDEO_COMMENT_MAX_SIZE_MB = env_int("VIDEO_COMMENT_MAX_SIZE_MB", 50)
