@@ -16,9 +16,9 @@ from .models import (
     Friendship,
     Movie,
     MovieRating,
-    VideoComment,
     VideoCommentReaction,
 )
+from .video_playback import playable_video_comments, video_playback_url
 from .visibility import restricted_user_ids
 
 
@@ -1056,7 +1056,7 @@ class SocialActivityFeedService:
 
     @classmethod
     def video_created_candidates_queryset(cls, *, actor, viewer):
-        return VideoComment.objects.visible().filter(user_id=actor.id).annotate(
+        return playable_video_comments(viewer).filter(user_id=actor.id).annotate(
             candidate_activity_at=F("created_at"), candidate_family_rank=Value(cls.LEGACY_FAMILY_RANK[cls.ACTIVITY_VIDEO_REACTION_CREATED])
         ).only(
             "id", "user_id", "movie_id", "created_at"
@@ -1070,7 +1070,7 @@ class SocialActivityFeedService:
                 Q(user_id=viewer.id) | Q(video_comment__user_id=viewer.id)
             )
             .exclude(user_id=F("video_comment__user_id"))
-            .exclude(video_comment__user_id__in=hidden_user_ids)
+            .filter(video_comment_id__in=playable_video_comments(viewer).order_by().values("pk"))
             .exclude(user_id__in=hidden_user_ids)
             .annotate(candidate_activity_at=F("updated_at"), candidate_family_rank=Value(cls.LEGACY_FAMILY_RANK[cls.ACTIVITY_VIDEO_REACTION_GIVEN]))
             .only("id", "user_id", "video_comment_id", "created_at", "updated_at")
@@ -1109,7 +1109,7 @@ class SocialActivityFeedService:
         return (
             VideoCommentReaction.objects.filter(video_comment__user_id=viewer.id)
             .exclude(user_id=F("video_comment__user_id"))
-            .exclude(video_comment__user_id__in=hidden_user_ids)
+            .filter(video_comment_id__in=playable_video_comments(viewer).order_by().values("pk"))
             .exclude(user_id__in=hidden_user_ids)
         )
 
@@ -1482,7 +1482,7 @@ class SocialActivityFeedService:
             movie_id_ref="movie_id",
         )
         return (
-            VideoComment.objects.visible().filter(user_id=actor.id)
+            playable_video_comments(viewer).filter(user_id=actor.id)
             .select_related("user", "user__profile", "movie")
             .with_reaction_stats(viewer)
             .annotate(
@@ -1540,7 +1540,7 @@ class SocialActivityFeedService:
                 ),
                 "payload": {
                     "video_comment_id": video.id,
-                    "video_url": video.video.url if video.video else None,
+                    "video_url": video_playback_url(video),
                     "likes_count": video.likes_count,
                     "dislikes_count": video.dislikes_count,
                     "my_reaction": video.my_reaction,
@@ -1681,7 +1681,7 @@ class SocialActivityFeedService:
         queryset = (VideoCommentReaction.objects.filter(
             Q(user_id=viewer.id) | Q(video_comment__user_id=viewer.id)
         ).exclude(user_id=F("video_comment__user_id"))
-          .exclude(video_comment__user_id__in=hidden_user_ids)
+          .filter(video_comment_id__in=playable_video_comments(viewer).order_by().values("pk"))
           .exclude(user_id__in=hidden_user_ids)
           .select_related("user", "user__profile", "video_comment", "video_comment__user", "video_comment__user__profile", "video_comment__movie"))
         return cls._annotate_movie_feed(queryset, viewer=viewer, movie_id_ref="video_comment__movie_id").order_by("-updated_at", "-id")
@@ -1699,7 +1699,7 @@ class SocialActivityFeedService:
                 "_sort_entity_id": reaction.id, "_sort_activity_priority": cls._ACTIVITY_SORT_PRIORITY[activity_type],
                 "actor": cls._serialize_actor(reaction.user),
                 "movie": cls._serialize_movie(reaction.video_comment.movie, display_rating=reaction.movie_display_rating, my_rating=reaction.viewer_movie_rating, following_avg_rating=reaction.movie_following_avg_rating, following_ratings_count=reaction.movie_following_ratings_count),
-                "payload": {"reaction_id": reaction.id, "reaction_type": reaction.reaction_type, "reaction_value": reaction.reaction_type, "video_comment_id": reaction.video_comment_id, "video_owner": cls._serialize_actor(reaction.video_comment.user), "is_received_reaction": is_received, "is_given_reaction": not is_received, "object_created_at": reaction.video_comment.created_at, "video_url": reaction.video_comment.video.url if reaction.video_comment.video else None},
+                "payload": {"reaction_id": reaction.id, "reaction_type": reaction.reaction_type, "reaction_value": reaction.reaction_type, "video_comment_id": reaction.video_comment_id, "video_owner": cls._serialize_actor(reaction.video_comment.user), "is_received_reaction": is_received, "is_given_reaction": not is_received, "object_created_at": reaction.video_comment.created_at, "video_url": video_playback_url(reaction.video_comment)},
             })
         return activities
 
