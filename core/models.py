@@ -5,10 +5,10 @@ import uuid
 import secrets
 import hashlib
 import unicodedata
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.conf import settings
-from django.db import models
+from django.db import models, router, transaction
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -26,6 +26,20 @@ from .video_storage import PRIVATE_VIDEO_PREFIX, video_comment_storage
 
 EMAIL_CONFIRMATION_TTL = timedelta(hours=24)
 ACCOUNT_DELETION_TTL = timedelta(hours=24)
+
+
+def calculate_age_from_birth_date(birth_date):
+    if birth_date is None:
+        return None
+    today = date.today()
+    return today.year - birth_date.year - (
+        (today.month, today.day) < (birth_date.month, birth_date.day)
+    )
+
+
+def requires_minor_privacy(birth_date):
+    age = calculate_age_from_birth_date(birth_date)
+    return age is not None and age < 18
 
 
 def normalize_email_address(value):
@@ -1054,6 +1068,13 @@ class Profile(models.Model):
         PUBLIC = "public", "Public"
         PRIVATE = "private", "Private"
 
+    MINOR_PRIVACY = {
+        "is_public": False,
+        "visibility": Visibility.PRIVATE,
+        "birth_date_visible": False,
+        "gender_identity_visible": False,
+    }
+
     class StreamingCountry(models.TextChoices):
         AE = "AE", "United Arab Emirates"
         AR = "AR", "Argentina"
@@ -1135,6 +1156,41 @@ class Profile(models.Model):
     detail_movie_tour_current_step = models.PositiveIntegerField(null=True, blank=True)
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
     terms_version = models.CharField(max_length=50, blank=True, default="")
+
+    @property
+    def requires_minor_privacy(self):
+        return requires_minor_privacy(self.birth_date)
+
+    def save(self, *, force_insert=False, force_update=False, using=None, update_fields=None):
+        if update_fields is not None:
+            update_fields = set(update_fields)
+            if not update_fields:
+                return
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            birth_date = self._meta.get_field("birth_date").to_python(self.birth_date)
+            if self.pk is not None:
+                # Check the persisted lock and age before a concurrent or partial save.
+                previous = type(self).objects.using(using).select_for_update().filter(pk=self.pk).values(
+                    "birth_date", "birth_date_locked",
+                ).first()
+                if previous:
+                    if update_fields is not None and "birth_date" not in update_fields:
+                        birth_date = previous["birth_date"]
+                    writes_lock = update_fields is None or "birth_date_locked" in update_fields
+                    if previous["birth_date_locked"] and (
+                        birth_date != previous["birth_date"] or (writes_lock and not self.birth_date_locked)
+                    ):
+                        raise ValidationError({"birth_date": "Birth date is locked and cannot be modified."})
+
+            if requires_minor_privacy(birth_date):
+                for field, value in self.MINOR_PRIVACY.items():
+                    setattr(self, field, value)
+                if update_fields is not None:
+                    update_fields.update(self.MINOR_PRIVACY)
+            super().save(
+                force_insert=force_insert, force_update=force_update, using=using, update_fields=update_fields,
+            )
 
     def __str__(self):
         return f"Profile({self.user.username})"

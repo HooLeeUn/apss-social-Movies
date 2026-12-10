@@ -47,6 +47,7 @@ from .serializers import (
 )
 from .recommendation_history import set_recommendation
 from .models import (
+    calculate_age_from_birth_date,
     AppBranding,
     Comment,
     CommentReaction,
@@ -1353,6 +1354,12 @@ class RegisterConfirmEmailView(APIView):
             pending_registration.delete()
             return self._frontend_redirect("expired")
 
+        birth_date = pending_registration.birth_date
+        age = calculate_age_from_birth_date(birth_date)
+        if age is None or age < 13:
+            pending_registration.delete()
+            return self._frontend_redirect("expired")
+
         with transaction.atomic():
             username_exists = User.objects.filter(
                 username__iexact=pending_registration.username
@@ -1373,7 +1380,7 @@ class RegisterConfirmEmailView(APIView):
             )
             user.save()
             profile, _ = Profile.objects.get_or_create(user=user)
-            profile.birth_date = pending_registration.birth_date
+            profile.birth_date = birth_date
             profile.birth_date_locked = True
             profile.terms_accepted_at = pending_registration.terms_accepted_at
             profile.terms_version = pending_registration.terms_version
@@ -4156,8 +4163,10 @@ class ProfilePrivacyView(APIView):
         serializer = PrivacySettingsSerializer(request.user.profile)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @transaction.atomic
     def patch(self, request):
-        serializer = PrivacySettingsSerializer(request.user.profile, data=request.data, partial=True)
+        profile = Profile.objects.select_for_update().get(user=request.user)
+        serializer = PrivacySettingsSerializer(profile, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)

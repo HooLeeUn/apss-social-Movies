@@ -6993,10 +6993,19 @@ class UserProfileVideoReactionsEndpointTests(TestCase):
         self.assertNotIn(f"video_reaction_created:{video.id}", [item["id"] for item in response.data["results"]])
 
 
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    FRONTEND_BASE_URL="http://localhost:3000",
+)
 class PersonalDataEndpointTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.user_model = get_user_model()
+
+    def confirm_registration(self, username):
+        pending = PendingUserRegistration.objects.get(username=username)
+        response = self.client.get(reverse("register-confirm-email", kwargs={"token": pending.token}))
+        self.assertRedirects(response, "http://localhost:3000/login?verified=1", fetch_redirect_response=False)
 
     def test_register_requires_and_persists_first_name_and_last_name(self):
         url = reverse("register")
@@ -7009,19 +7018,20 @@ class PersonalDataEndpointTests(TestCase):
             "first_name": "Ada",
             "last_name": "Lovelace",
             "birth_date": adult_birth_date,
+            "accept_terms": True,
+            "terms_version": "test-v1",
         }
 
         response = self.client.post(url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(self.user_model.objects.filter(username="newuser01").exists())
+        self.confirm_registration("newuser01")
         created = self.user_model.objects.get(username="newuser01")
         self.assertEqual(created.first_name, "Ada")
         self.assertEqual(created.last_name, "Lovelace")
         self.assertEqual(str(created.profile.birth_date), adult_birth_date)
         self.assertTrue(created.profile.birth_date_locked)
-        self.assertEqual(response.data["user"]["first_name"], "Ada")
-        self.assertEqual(response.data["user"]["last_name"], "Lovelace")
-        self.assertIn("token", response.data)
 
     def test_register_accepts_syntactically_valid_nonstandard_domain(self):
         url = reverse("register")
@@ -7034,11 +7044,14 @@ class PersonalDataEndpointTests(TestCase):
             "first_name": "Local",
             "last_name": "Domain",
             "birth_date": adult_birth_date,
+            "accept_terms": True,
+            "terms_version": "test-v1",
         }
 
         response = self.client.post(url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.confirm_registration("localdom1")
         created = self.user_model.objects.get(username="localdom1")
         self.assertEqual(created.email, "usuario@dominio.local")
 
@@ -7053,6 +7066,8 @@ class PersonalDataEndpointTests(TestCase):
             "first_name": "Mini",
             "last_name": "User",
             "birth_date": underage_birth_date,
+            "accept_terms": True,
+            "terms_version": "test-v1",
         }
 
         response = self.client.post(url, payload, format="json")
@@ -7072,6 +7087,8 @@ class PersonalDataEndpointTests(TestCase):
             "first_name": "Future",
             "last_name": "User",
             "birth_date": future_birth_date,
+            "accept_terms": True,
+            "terms_version": "test-v1",
         }
 
         response = self.client.post(url, payload, format="json")

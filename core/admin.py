@@ -21,6 +21,7 @@ from .models import (
     PendingUserRegistration,
     PendingEmailChange,
     Profile,
+    calculate_age_from_birth_date,
     UserVisibilityBlock,
     UserTasteProfile,
     UserGenrePreference,
@@ -314,12 +315,43 @@ class UserDirectorPreferenceAdmin(PreferenceDistributionAdmin):
     list_filter = ("director", "score", "ratings_count")
 
 
+class ProfileAdminForm(forms.ModelForm):
+    def clean_birth_date(self):
+        birth_date = self.cleaned_data["birth_date"]
+        age = calculate_age_from_birth_date(birth_date)
+        if age is not None and age < 13:
+            raise forms.ValidationError("The user must be at least 13 years old.")
+        return birth_date
+
+
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
+    form = ProfileAdminForm
     list_display = ("id", "user", "is_public", "visibility", "friend_requests_restricted")
     search_fields = ("user__username",)
     list_filter = ("is_public", "visibility", "friend_requests_restricted")
     autocomplete_fields = ("user",)
+
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = ["birth_date_locked"]
+        if obj:
+            fields.append("user")
+            if obj.birth_date_locked:
+                fields.append("birth_date")
+            if obj.requires_minor_privacy:
+                fields.extend(Profile.MINOR_PRIVACY)
+        return fields
+
+    def get_deleted_objects(self, objs, request):
+        deleted, counts, permissions, protected = super().get_deleted_objects(objs, request)
+        protected.extend(str(obj) for obj in objs if obj.birth_date_locked)
+        return deleted, counts, permissions, protected
+
+    def save_model(self, request, obj, form, change):
+        if "birth_date" in form.changed_data and obj.birth_date is not None:
+            obj.birth_date_locked = True
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(PendingUserRegistration)
@@ -344,6 +376,10 @@ class PendingUserRegistrationAdmin(admin.ModelAdmin):
         "confirmed_at",
         "status",
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "birth_date") if obj else fields
 
     @admin.display(description="Token parcial")
     def token_preview(self, obj):
