@@ -1,8 +1,9 @@
+from datetime import date
+
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
-from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
@@ -18,9 +19,7 @@ from .models import (
     MovieListItem,
     MovieRecommendationItem,
     PendingUserRegistration,
-    calculate_age_from_birth_date,
     normalize_email_address,
-    requires_minor_privacy,
     Post,
     UserVisibilityBlock,
     UserDirectorPreference,
@@ -78,16 +77,15 @@ class OnboardingUpdateSerializer(serializers.Serializer):
         return attrs
 
 
-def validate_minor_privacy(birth_date, changes):
-    if not requires_minor_privacy(birth_date):
-        return
-    errors = {
-        field: "This option is unavailable for users under 18."
-        for field, allowed in Profile.MINOR_PRIVACY.items()
-        if field in changes and changes[field] != allowed
-    }
-    if errors:
-        raise serializers.ValidationError(errors)
+def calculate_age_from_birth_date(birth_date):
+    if not birth_date:
+        return None
+
+    today = date.today()
+    years = today.year - birth_date.year
+    if (today.month, today.day) < (birth_date.month, birth_date.day):
+        years -= 1
+    return years
 
 
 def cleanup_expired_pending_registrations():
@@ -302,13 +300,13 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
     def get_age(self, obj):
         profile = getattr(obj, "profile", None)
-        if not profile or profile.requires_minor_privacy or not profile.birth_date_visible:
+        if not profile or not profile.birth_date_visible:
             return None
         return calculate_age_from_birth_date(profile.birth_date)
 
     def get_gender_identity(self, obj):
         profile = getattr(obj, "profile", None)
-        if not profile or profile.requires_minor_privacy or not profile.gender_identity_visible:
+        if not profile or not profile.gender_identity_visible:
             return None
         return profile.gender_identity
 
@@ -379,15 +377,12 @@ class MeSerializer(serializers.ModelSerializer):
             "posts_count", "avg_post_rating",
         ]
 
-    @transaction.atomic
     def update(self, instance, validated_data):
         # Solo actualizamos datos del Profile
         profile_data = validated_data.pop("profile", {})
 
         # Asegura que existe profile (por si acaso)
-        profile, _ = Profile.objects.select_for_update().get_or_create(user=instance)
-        validate_minor_privacy(profile.birth_date, profile_data)
-        instance.profile = profile
+        profile, _ = Profile.objects.get_or_create(user=instance)
 
         if "bio" in profile_data:
             profile.bio = profile_data["bio"]
@@ -439,44 +434,35 @@ class PersonalDataSerializer(serializers.ModelSerializer):
         ]
 
     def validate_birth_date(self, value):
-        age = calculate_age_from_birth_date(value)
-        if age is not None and age < 0:
+        if value and value > date.today():
             raise serializers.ValidationError("Birth date cannot be in the future.")
-        if age is not None and age < 13:
-            raise serializers.ValidationError("Debes tener al menos 13 años para registrarte.")
         return value
 
     def validate_email(self, value):
         return normalize_email_address(value)
 
     def validate(self, attrs):
-        profile = getattr(self.instance, "profile", None)
-        self.validate_profile_changes(profile, attrs.get("profile", {}))
-        return attrs
+        profile_data = attrs.get("profile", {})
+        birth_date = profile_data.get("birth_date")
+        profile = getattr(self.instance, "profile", None) if self.instance else None
 
-    @staticmethod
-    def validate_profile_changes(profile, changes):
-        current_birth_date = profile.birth_date if profile else None
-        birth_date = changes.get("birth_date", current_birth_date)
-        if profile and profile.birth_date_locked and birth_date != current_birth_date:
-            raise serializers.ValidationError(
-                {"birth_date": "Birth date is locked and cannot be modified."}
-            )
-        validate_minor_privacy(birth_date, changes)
+        if birth_date is not None and profile and profile.birth_date_locked:
+            if profile.birth_date != birth_date:
+                raise serializers.ValidationError(
+                    {"birth_date": "Birth date is locked and cannot be modified."}
+                )
+        return attrs
 
     def get_age(self, obj):
         profile = getattr(obj, "profile", None)
         birth_date = getattr(profile, "birth_date", None)
         return calculate_age_from_birth_date(birth_date)
 
-    @transaction.atomic
     def update(self, instance, validated_data):
         profile_data = validated_data.pop("profile", {})
         # The verified address is changed only by the confirmation endpoint.
         validated_data.pop("email", None)
-        profile, _ = Profile.objects.select_for_update().get_or_create(user=instance)
-        self.validate_profile_changes(profile, profile_data)
-        instance.profile = profile
+        profile, _ = Profile.objects.get_or_create(user=instance)
 
         user_fields_to_update = []
         for field in ["first_name", "last_name"]:
@@ -507,12 +493,7 @@ class PrivacySettingsSerializer(serializers.ModelSerializer):
         fields = ["visibility", "friend_requests_restricted"]
 
     def validate(self, attrs):
-        if self.instance:
-            validate_minor_privacy(self.instance.birth_date, attrs)
-        current_visibility = self.instance.visibility if self.instance else None
-        if self.instance and self.instance.requires_minor_privacy:
-            current_visibility = Profile.Visibility.PRIVATE
-        next_visibility = attrs.get("visibility", current_visibility)
+        next_visibility = attrs.get("visibility", self.instance.visibility if self.instance else None)
         requested_friend_requests_restricted = attrs.get("friend_requests_restricted")
 
         if (
@@ -540,7 +521,6 @@ class PrivacySettingsSerializer(serializers.ModelSerializer):
         if (
             visibility == Profile.Visibility.PRIVATE
             and previous_visibility == Profile.Visibility.PUBLIC
-            and not instance.requires_minor_privacy
         ):
             Follow.objects.filter(following=instance.user).delete()
 
@@ -971,13 +951,14 @@ class RegisterSerializer(serializers.ModelSerializer):
                     errors["email"] = "A pending registration is already using that email."
                 raise serializers.ValidationError(errors)
 
-        age = calculate_age_from_birth_date(attrs["birth_date"])
-        if age < 0:
+        birth_date = attrs.get("birth_date")
+        if birth_date > date.today():
             raise serializers.ValidationError(
                 {"birth_date": "Birth date cannot be in the future."}
             )
 
-        if age < 13:
+        age = calculate_age_from_birth_date(birth_date)
+        if age is not None and age < 13:
             raise serializers.ValidationError(
                 {"birth_date": "Debes tener al menos 13 años para registrarte."}
             )
