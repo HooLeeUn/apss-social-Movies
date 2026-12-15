@@ -30,7 +30,7 @@ from .serializers import (
     FriendMentionSerializer, FriendshipSerializer, UserProfileSerializer, MeSerializer, UserMiniSerializer, UserMiniWithFollowersCountSerializer,
     PostListSerializer, PostCreateSerializer, PostDetailSerializer, SocialActivitySerializer,
     PostWriteSerializer, CommentReactionSerializer, CommentSerializer, MeMessageSerializer, PublicCommentFeedSerializer, RegisterSerializer, MovieListSerializer, MovieAutocompleteSerializer, MovieSearchLightSerializer, MovieSearchResultSerializer,
-    cleanup_expired_pending_registrations, username_is_available,
+    cleanup_expired_pending_registrations, username_is_available, validate_registration_birth_date,
     MyMovieListItemSerializer,
     MyMovieRecommendationItemSerializer,
     UserMovieRecommendationItemSerializer,
@@ -1352,6 +1352,11 @@ class RegisterConfirmEmailView(APIView):
         if pending_registration.expires_at <= timezone.now():
             pending_registration.delete()
             return self._frontend_redirect("expired")
+
+        try:
+            validate_registration_birth_date(pending_registration.birth_date)
+        except ValidationError as error:
+            raise ValidationError({"birth_date": error.detail}) from error
 
         with transaction.atomic():
             username_exists = User.objects.filter(
