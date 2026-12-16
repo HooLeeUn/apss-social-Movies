@@ -88,6 +88,22 @@ def calculate_age_from_birth_date(birth_date):
     return years
 
 
+MINIMUM_REGISTRATION_AGE = 18
+
+
+def validate_registration_birth_date(birth_date):
+    age = calculate_age_from_birth_date(birth_date)
+    if age is None:
+        raise serializers.ValidationError("La fecha de nacimiento es obligatoria.", code="required")
+    if age < 0:
+        raise serializers.ValidationError("La fecha de nacimiento no puede ser futura.", code="future_birth_date")
+    if age < MINIMUM_REGISTRATION_AGE:
+        raise serializers.ValidationError(
+            f"Debes tener al menos {MINIMUM_REGISTRATION_AGE} años para registrarte.",
+            code="minimum_age",
+        )
+
+
 def cleanup_expired_pending_registrations():
     return PendingUserRegistration.objects.filter(expires_at__lte=timezone.now()).delete()
 
@@ -899,7 +915,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     password_confirmation = serializers.CharField(write_only=True, min_length=6)
     first_name = serializers.CharField(required=True, allow_blank=False)
     last_name = serializers.CharField(required=True, allow_blank=False)
-    birth_date = serializers.DateField(required=True)
+    birth_date = serializers.DateField(required=True, validators=[validate_registration_birth_date])
     accept_terms = serializers.BooleanField(write_only=True, required=True)
     terms_version = serializers.CharField(write_only=True, required=True, allow_blank=False, max_length=50)
 
@@ -950,18 +966,6 @@ class RegisterSerializer(serializers.ModelSerializer):
                 if pending.email.lower() == email.lower():
                     errors["email"] = "A pending registration is already using that email."
                 raise serializers.ValidationError(errors)
-
-        birth_date = attrs.get("birth_date")
-        if birth_date > date.today():
-            raise serializers.ValidationError(
-                {"birth_date": "Birth date cannot be in the future."}
-            )
-
-        age = calculate_age_from_birth_date(birth_date)
-        if age is not None and age < 13:
-            raise serializers.ValidationError(
-                {"birth_date": "Debes tener al menos 13 años para registrarte."}
-            )
 
         if attrs.get("password") != attrs.get("password_confirmation"):
             raise serializers.ValidationError({"password": "Passwords do not match."})
