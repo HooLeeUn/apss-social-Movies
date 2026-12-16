@@ -30,7 +30,7 @@ from .serializers import (
     FriendMentionSerializer, FriendshipSerializer, UserProfileSerializer, MeSerializer, UserMiniSerializer, UserMiniWithFollowersCountSerializer,
     PostListSerializer, PostCreateSerializer, PostDetailSerializer, SocialActivitySerializer,
     PostWriteSerializer, CommentReactionSerializer, CommentSerializer, MeMessageSerializer, PublicCommentFeedSerializer, RegisterSerializer, MovieListSerializer, MovieAutocompleteSerializer, MovieSearchLightSerializer, MovieSearchResultSerializer,
-    cleanup_expired_pending_registrations, username_is_available,
+    cleanup_expired_pending_registrations, username_is_available, validate_registration_birth_date,
     MyMovieListItemSerializer,
     MyMovieRecommendationItemSerializer,
     UserMovieRecommendationItemSerializer,
@@ -325,12 +325,12 @@ LEGAL_POLICIES_PAYLOAD = {
     "last_updated": "2026-10-16",
     "sections": [
         {
-            "subtitle": "Información general de QNext",
+            "subtitle": "Información general de ReCCool",
             "content": [
-                "QNext es una plataforma social de películas y series.",
+                "ReCCool es una plataforma social de películas y series.",
                 "Permite descubrir, calificar, comentar, recomendar, guardar películas, seguir usuarios y crear amistades.",
                 "Las recomendaciones pueden personalizarse a partir de calificaciones, preferencias, interacciones y actividad social del usuario.",
-                "QNext es una plataforma independiente.",
+                "ReCCool es una plataforma independiente.",
             ],
         },
         {
@@ -358,7 +358,7 @@ LEGAL_POLICIES_PAYLOAD = {
             "content": [
                 "Los usuarios son responsables de sus comentarios, calificaciones, recomendaciones, mensajes y demás contenido publicado.",
                 "No se permite contenido ofensivo, ilegal, discriminatorio, amenazante, fraudulento, difamatorio, que vulnere derechos de terceros o exponga información privada de otras personas.",
-                "QNext podrá moderar, limitar, ocultar, suspender o eliminar contenido o cuentas que incumplan estas políticas o afecten la seguridad de la comunidad.",
+                "ReCCool podrá moderar, limitar, ocultar, suspender o eliminar contenido o cuentas que incumplan estas políticas o afecten la seguridad de la comunidad.",
             ],
         },
         {
@@ -372,7 +372,7 @@ LEGAL_POLICIES_PAYLOAD = {
         {
             "subtitle": "Eliminación de contenido y cuentas",
             "content": [
-                "QNext podrá retirar contenido que infrinja derechos de terceros, privacidad, seguridad, propiedad intelectual o normas de convivencia.",
+                "ReCCool podrá retirar contenido que infrinja derechos de terceros, privacidad, seguridad, propiedad intelectual o normas de convivencia.",
                 "El usuario podrá solicitar eliminación o modificación de información personal cuando sea legalmente procedente.",
                 "Algunas interacciones pueden conservarse de forma agregada, anonimizada o seudonimizada para seguridad, auditoría, estadísticas o funcionamiento técnico.",
             ],
@@ -382,28 +382,28 @@ LEGAL_POLICIES_PAYLOAD = {
         {
             "subtitle": "Tratamiento de Datos Personales",
             "content": [
-                "En Colombia, QNext aplica la Ley 1581 de 2012 como marco de protección de datos personales.",
+                "En Colombia, ReCCool aplica la Ley 1581 de 2012 como marco de protección de datos personales.",
                 "Resumen del Artículo 8 de la Ley 1581 de 2012: el titular puede conocer, actualizar y rectificar sus datos, solicitar prueba de autorización, ser informado del uso de sus datos, presentar quejas y revocar autorización o solicitar supresión cuando proceda.",
                 "Resumen del Artículo 9 de la Ley 1581 de 2012: el tratamiento requiere autorización previa, expresa e informada del titular, salvo excepciones legales.",
                 "Resumen de los Artículos 17 y 18 de la Ley 1581 de 2012: responsable y encargado deben proteger la seguridad y confidencialidad, conservar adecuadamente la información y atender consultas y reclamos.",
-                "En Estados Unidos, QNext observará la normativa aplicable cuando corresponda, incluyendo CCPA/CPRA para residentes de California si aplica.",
+                "En Estados Unidos, ReCCool observará la normativa aplicable cuando corresponda, incluyendo CCPA/CPRA para residentes de California si aplica.",
                 "Derechos generales: conocer, actualizar, rectificar, solicitar eliminación, limitar tratamiento y consultar uso de datos cuando sea legalmente procedente.",
                 "Finalidades del tratamiento: autenticación, funcionamiento de la plataforma, personalización de recomendaciones, interacción social, seguridad, prevención de abuso, soporte, análisis, mejora del servicio y comunicaciones de cuenta.",
-                "QNext podrá utilizar información agregada, anonimizada o seudonimizada con fines estadísticos, analíticos, académicos, de mejora del servicio, entrenamiento de sistemas de recomendación y optimización de experiencia de usuario, sin identificar individualmente a los usuarios ni comprometer información personal sensible.",
-                "QNext está dirigido únicamente a usuarios mayores de 13 años.",
+                "ReCCool podrá utilizar información agregada, anonimizada o seudonimizada con fines estadísticos, analíticos, académicos, de mejora del servicio, entrenamiento de sistemas de recomendación y optimización de experiencia de usuario, sin identificar individualmente a los usuarios ni comprometer información personal sensible.",
+                "ReCCool está destinada exclusivamente a personas de 18 años cumplidos o más. No se permite el registro de menores de 18 años.",
             ],
         }
     ],
     "intellectual_property_sections": [
         {
-            "subtitle": "Propiedad Intelectual de QNext",
+            "subtitle": "Propiedad Intelectual de ReCCool",
             "content": [
-                "QNext conserva derechos sobre marca, nombre, logotipo, identidad visual, diseño de interfaz, experiencia de usuario, estructura de navegación, textos propios, componentes visuales, organización de información, lógica de presentación, rankings, sistemas de recomendación, combinaciones, curaduría, compilaciones de datos, código fuente, arquitectura técnica y funcionalidades propias.",
-                "Se prohíbe copiar, reproducir, distribuir, modificar, extraer masivamente, hacer scraping, ingeniería inversa, plagiar, clonar diseño, reutilizar elementos distintivos o usar comercialmente elementos de QNext sin autorización.",
+                "ReCCool conserva derechos sobre marca, nombre, logotipo, identidad visual, diseño de interfaz, experiencia de usuario, estructura de navegación, textos propios, componentes visuales, organización de información, lógica de presentación, rankings, sistemas de recomendación, combinaciones, curaduría, compilaciones de datos, código fuente, arquitectura técnica y funcionalidades propias.",
+                "Se prohíbe copiar, reproducir, distribuir, modificar, extraer masivamente, hacer scraping, ingeniería inversa, plagiar, clonar diseño, reutilizar elementos distintivos o usar comercialmente elementos de ReCCool sin autorización.",
                 "Los datos, imágenes y demás contenidos provenientes de fuentes externas pertenecen a sus respectivos titulares y se utilizan de acuerdo con las condiciones aplicables a dichas fuentes.",
-                "El contenido generado por usuarios pertenece o queda bajo responsabilidad del usuario que lo publica; al publicarlo, concede a QNext licencia no exclusiva para mostrarlo, almacenarlo, procesarlo y distribuirlo dentro de la plataforma.",
-                "QNext podrá retirar contenido que infrinja propiedad intelectual, privacidad, seguridad, convivencia o derechos de terceros.",
-                "QNext no autoriza el uso de su marca ni elementos visuales para crear productos confundibles o competidores.",
+                "El contenido generado por usuarios pertenece o queda bajo responsabilidad del usuario que lo publica; al publicarlo, concede a ReCCool licencia no exclusiva para mostrarlo, almacenarlo, procesarlo y distribuirlo dentro de la plataforma.",
+                "ReCCool podrá retirar contenido que infrinja propiedad intelectual, privacidad, seguridad, convivencia o derechos de terceros.",
+                "ReCCool no autoriza el uso de su marca ni elementos visuales para crear productos confundibles o competidores.",
             ],
         }
     ],
@@ -1352,6 +1352,11 @@ class RegisterConfirmEmailView(APIView):
         if pending_registration.expires_at <= timezone.now():
             pending_registration.delete()
             return self._frontend_redirect("expired")
+
+        try:
+            validate_registration_birth_date(pending_registration.birth_date)
+        except ValidationError as error:
+            raise ValidationError({"birth_date": error.detail}) from error
 
         with transaction.atomic():
             username_exists = User.objects.filter(
